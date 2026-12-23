@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>DIY AI Pro (Kaggle T4x2)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { background: #0f1115; color: #e6e8ec; height: 100dvh; display: flex; flex-direction: column; }
+  header { background: #161920; padding: 12px 16px; border-bottom: 1px solid #262b36; display: flex; justify-content: space-between; align-items: center; }
+  header h1 { font-size: 16px; font-weight: 600; color: #4ade80; }
+  .status { font-size: 12px; color: #9ca3af; }
+  .status.online { color: #4ade80; }
+  .settings-bar { background: #161920; padding: 10px 16px; border-bottom: 1px solid #262b36; display: flex; gap: 8px; }
+  input { background: #0f1115; border: 1px solid #2e3440; color: #fff; padding: 10px 12px; border-radius: 8px; font-size: 14px; outline: none; }
+  input:focus { border-color: #4ade80; }
+  #apiUrl { flex: 1; }
+  button { background: #22c55e; color: #052e16; border: none; padding: 10px 14px; border-radius: 8px; font-weight: 600; font-size: 14px; cursor: pointer; }
+  button:active { opacity: 0.85; }
+  button.secondary { background: #262b36; color: #e6e8ec; }
+  #chat { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .msg { max-width: 85%; padding: 10px 14px; border-radius: 14px; font-size: 15px; line-height: 1.45; white-space: pre-wrap; word-wrap: break-word; }
+  .user { align-self: flex-end; background: #2563eb; color: #fff; border-bottom-right-radius: 4px; }
+  .ai { align-self: flex-start; background: #1e222b; color: #e6e8ec; border: 1px solid #2c323f; border-bottom-left-radius: 4px; }
+  .sys { align-self: center; font-size: 12px; color: #9ca3af; background: #161920; padding: 6px 12px; border-radius: 20px; }
+  footer { background: #161920; padding: 10px 12px; border-top: 1px solid #262b36; display: flex; gap: 8px; }
+  #prompt { flex: 1; resize: none; height: 44px; max-height: 120px; background: #0f1115; border: 1px solid #2e3440; color: #fff; padding: 10px 12px; border-radius: 10px; font-size: 15px; outline: none; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>DIY AI • Kaggle T4×2</h1>
+  <span id="statusText" class="status">Не подключено</span>
+</header>
+
+<div class="settings-bar">
+  <input type="text" id="apiUrl" placeholder="Вставь ссылку https://....trycloudflare.com">
+  <button onclick="saveAndTest()">Подключить</button>
+  <button class="secondary" onclick="clearChat()">Очистить</button>
+</div>
+
+<div id="chat">
+  <div class="sys">Вставь ссылку из Kaggle и нажми «Подключить»</div>
+</div>
+
+<footer>
+  <textarea id="prompt" placeholder="Напиши сообщение..." rows="1"></textarea>
+  <button id="sendBtn" onclick="sendMsg()">➤</button>
+</footer>
+
+<script>
+  const urlInput = document.getElementById('apiUrl');
+  const chat = document.getElementById('chat');
+  const statusText = document.getElementById('statusText');
+  const promptInput = document.getElementById('prompt');
+  let history = [{ role: "system", content: "Ты полезный, умный и честный ИИ-помощник. Отвечай на русском языке." }];
+
+  urlInput.value = localStorage.getItem('kaggle_ai_url') || '';
+  if (urlInput.value) saveAndTest();
+
+  function addMsg(text, cls) {
+    const div = document.createElement('div');
+    div.className = 'msg ' + cls;
+    div.textContent = text;
+    chat.appendChild(div);
+    chat.scrollTop = chat.scrollHeight;
+    return div;
+  }
+
+  async function saveAndTest() {
+    let url = urlInput.value.trim().replace(/\/+$/, '');
+    if (!url) return;
+    localStorage.setItem('kaggle_ai_url', url);
+    statusText.textContent = 'Проверка...';
+    statusText.className = 'status';
+    try {
+      const res = await fetch(url + '/v1/models');
+      if (res.ok) {
+        statusText.textContent = '● Онлайн (32 ГБ VRAM)';
+        statusText.className = 'status online';
+        addMsg('Сервер Kaggle успешно подключён!', 'sys');
+      } else {
+        throw new Error();
+      }
+    } catch (e) {
+      statusText.textContent = 'Ошибка связи';
+      addMsg('Не удалось подключиться. Проверь, запущен ли блокнот в Kaggle.', 'sys');
+    }
+  }
+
+  function clearChat() {
+    history = [history[0]];
+    chat.innerHTML = '<div class="sys">История очищена</div>';
+  }
+
+  async function sendMsg() {
+    const text = promptInput.value.trim();
+    const url = urlInput.value.trim().replace(/\/+$/, '');
+    if (!text || !url) return;
+
+    promptInput.value = '';
+    addMsg(text, 'user');
+    history.push({ role: 'user', content: text });
+    const aiDiv = addMsg('Думаю...', 'ai');
+
+    try {
+      const res = await fetch(url + '/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'local-model',
+          messages: history,
+          temperature: 0.7
+        })
+      });
+      const data = await res.json();
+      const reply = data.choices[0].message.content;
+      aiDiv.textContent = reply;
+      history.push({ role: 'assistant', content: reply });
+    } catch (e) {
+      aiDiv.textContent = 'Ошибка ответа от сервера. Возможно, сессия Kaggle остановилась.';
+    }
+  }
+</script>
+</body>
+</html>

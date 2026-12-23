@@ -1,0 +1,48 @@
+import subprocess, time, re, os
+
+# 1. Скачиваем готовый llama-server с поддержкой CUDA (NVIDIA) и cloudflared
+!wget -q https://github.com/ggml-org/llama.cpp/releases/download/b4855/llama-b4855-bin-ubuntu-x64.zip
+!unzip -q -o llama-b4855-bin-ubuntu-x64.zip -d llama_bin
+!wget -q -O cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+!chmod +x cloudflared
+
+# 2. Скачиваем мощную модель Qwen2.5-32B-Instruct (4-bit Q4_K_M ~ 19.8 ГБ — идеально для 2x T4 32 ГБ!)
+MODEL_URL = "https://huggingface.co/bartowski/Qwen2.5-32B-Instruct-GGUF/resolve/main/Qwen2.5-32B-Instruct-Q4_K_M.gguf"
+MODEL_PATH = "/kaggle/working/model.gguf"
+if not os.path.exists(MODEL_PATH):
+    print("Скачиваю модель Qwen2.5-32B (около 1-2 минут)...")
+    !wget -q --show-progress -O {MODEL_PATH} "{MODEL_URL}"
+
+# 3. Запускаем llama-server на обеих видеокартах (32 ГБ VRAM) с разрешением CORS для GitHub Pages
+env = os.environ.copy()
+env["LD_LIBRARY_PATH"] = "/kaggle/working/llama_bin/build/bin:" + env.get("LD_LIBRARY_PATH", "")
+
+server_cmd = [
+    "/kaggle/working/llama_bin/build/bin/llama-server",
+    "-m", MODEL_PATH,
+    "--host", "127.0.0.1",
+    "--port", "8080",
+    "-ngl", "99",
+    "-c", "8192",
+    "--api-key", ""
+]
+subprocess.Popen(server_cmd, env=env, stdout=open("server.log", "w"), stderr=subprocess.STDOUT)
+time.sleep(10)
+
+# 4. Запускаем туннель Cloudflare и печатаем публичную ссылку
+tunnel = subprocess.Popen(
+    ["./cloudflared", "tunnel", "--url", "http://127.0.0.1:8080"],
+    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+)
+
+print("Ищу ссылку для подключения...")
+for line in tunnel.stdout:
+    match = re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", line)
+    if match:
+        print("\n✅ ГОТОВО! Скопируй эту ссылку и вставь в своё приложение:")
+        print(match.group(0))
+        break
+
+# Держим ячейку активной, чтобы сервер работал
+while True:
+    time.sleep(60)
